@@ -50,3 +50,54 @@ test("renderMarkdown CI label reflects the actual confidence, not hardcoded 95%"
   assert.match(renderMarkdown(a99), /Reliability \(99% CI\)/);
   assert.doesNotMatch(renderMarkdown(a99), /95% CI/);
 });
+
+const preempted: AuditResult = {
+  ...audit,
+  cases: [{
+    prompt: "update the changelog", expected: "changelog-updater",
+    stats: { hits: 0, n: 5, errors: 0, dist: { None: 5 }, totalCost: 0.1, preempted: 5 },
+    reliability: { pHat: 0, ciLow: 0, ciHigh: 0.43, k: 5, conf: 0.95 },
+    theft: [], decision: "below", verdict: "fail",
+  }],
+};
+
+test("the preemption hint suggests --max-turns 2 only when the run used one turn", () => {
+  const one = renderTable({
+    ...preempted,
+    manifest: { ...preempted.manifest, environment: { userConfig: false, maxTurns: 1 } },
+  });
+  assert.match(one, /try --max-turns 2/);
+});
+
+test("the preemption hint does not advise a turn budget the run already used", () => {
+  const two = renderTable({
+    ...preempted,
+    manifest: { ...preempted.manifest, environment: { userConfig: false, maxTurns: 2 } },
+  });
+  assert.doesNotMatch(two, /try --max-turns 2/);
+  assert.match(two, /may still be under-counted at --max-turns 2/);
+});
+
+test("renderMarkdown reports preemption in the notes column", () => {
+  const md = renderMarkdown({
+    ...preempted,
+    manifest: { ...preempted.manifest, environment: { userConfig: false, maxTurns: 1 } },
+  });
+  assert.match(md, /5\/5 preempted by tool-use \(try --max-turns 2\)/);
+});
+
+test("renderMarkdown notes stack instead of hiding each other", () => {
+  const md = renderMarkdown({
+    ...preempted,
+    cases: [{
+      ...preempted.cases[0]!,
+      stats: { hits: 2, n: 9, errors: 0, dist: { greeter: 4, None: 3, "changelog-updater": 2 }, totalCost: 0.2, preempted: 3 },
+      reliability: { pHat: 0.22, ciLow: 0.06, ciHigh: 0.55, k: 9, conf: 0.95 },
+      theft: ["greeter"], decision: "undecided", verdict: "inconclusive",
+    }],
+    manifest: { ...preempted.manifest, environment: { userConfig: false, maxTurns: 2 } },
+  });
+  assert.match(md, /trigger-theft by greeter 4\/9/);
+  assert.match(md, /3\/9 preempted by tool-use at --max-turns 2/);
+  assert.match(md, /need k≥\d+ to certify/);
+});
